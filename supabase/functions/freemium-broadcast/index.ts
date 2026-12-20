@@ -33,6 +33,8 @@
  *     "subject":"...", "html":"<div>...</div>", "limit":300, "dry_run":false }
  */
 
+import { loadUnsubscribed, unsubscribeParts } from "../_shared/unsubscribe.ts";
+
 const BREVO_API_KEY = Deno.env.get("BREVO_API_KEY")!;
 const REPORT_EMAIL_TOKEN = Deno.env.get("REPORT_EMAIL_TOKEN")!;
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
@@ -115,6 +117,9 @@ Deno.serve(async (req: Request) => {
   const dryRun = body.dry_run === true;
   const excludeSignups = body.exclude_challenge_signups === true;
   const limit = Number.isFinite(body.limit) ? Math.max(0, Number(body.limit)) : 100000;
+  // Preview: one copy (with the real unsubscribe footer) to our own inbox only.
+  // Not recorded in email_sends, so the real run still reaches everyone.
+  const testTo = String(body.test_to || "").trim().toLowerCase();
   if (!dryRun && (!subject || !html)) {
     return json({ ok: false, error: "subject and html required" }, 400);
   }
@@ -167,6 +172,24 @@ Deno.serve(async (req: Request) => {
     return n.split(/\s+/)[0];
   };
 
+  if (testTo) {
+    if (testTo !== "info@synrg-beyondfitness.com") return json({ ok: false, error: "test_to must be info@synrg-beyondfitness.com" }, 400);
+    const u = await unsubscribeParts(testTo);
+    const fill = (s: string) => s.replaceAll("{{name}}", "Тест");
+    const res = await fetch("https://api.brevo.com/v3/smtp/email", {
+      method: "POST",
+      headers: { "api-key": BREVO_API_KEY, "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({
+        sender: SENDER, to: [{ email: testTo }], subject: "[ТЕСТ] " + fill(subject),
+        htmlContent: fill(html) + u.footer,
+        headers: { "X-Mailer": "SYNRG Freemium Broadcast", ...u.headers },
+      }),
+    });
+    return json({ ok: res.ok, test_to: testTo, status: res.status });
+  }
+
+  // Opted-out people never get a broadcast. Throws (= nothing sent) if unreadable.
+  const unsubscribed = await loadUnsubscribed();
   const seenEmail = new Set<string>();
   const recipients: { id: string; email: string; name: string }[] = [];
   for (const c of clients) {
@@ -180,6 +203,7 @@ Deno.serve(async (req: Request) => {
     if (c.email && EMAIL_RE.test(String(c.email).trim())) email = String(c.email).trim().toLowerCase();
     else if (c.name && EMAIL_RE.test(String(c.name).trim())) email = String(c.name).trim().toLowerCase();
     if (!email || seenEmail.has(email)) continue;
+    if (unsubscribed.has(email)) continue; // opted out of marketing
     if (excludeSignups && signedUpEmails.has(email)) continue; // already signed up
     seenEmail.add(email);
     recipients.push({ id: c.id, email, name: firstName(c) });
@@ -213,6 +237,7 @@ Deno.serve(async (req: Request) => {
         const fill = (s: string) => r.name
           ? s.replaceAll("{{name}}", r.name)
           : s.replaceAll(", {{name}}", "").replaceAll(" {{name}}", "").replaceAll("{{name}}", "");
+        const u = await unsubscribeParts(r.email);
         const res = await fetch("https://api.brevo.com/v3/smtp/email", {
           method: "POST",
           headers: { "api-key": BREVO_API_KEY, "Content-Type": "application/json", Accept: "application/json" },
@@ -220,8 +245,8 @@ Deno.serve(async (req: Request) => {
             sender: SENDER,
             to: [{ email: r.email }],
             subject: fill(subject),
-            htmlContent: fill(html),
-            headers: { "X-Mailer": "SYNRG Freemium Broadcast" },
+            htmlContent: fill(html) + u.footer,
+            headers: { "X-Mailer": "SYNRG Freemium Broadcast", ...u.headers },
           }),
         });
         if (!res.ok) {

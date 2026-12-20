@@ -22,6 +22,8 @@
  * Idempotency: every send is logged in `email_sends`. Same key never sends twice per client.
  */
 
+import { loadUnsubscribed, normEmail, unsubscribeParts } from "../_shared/unsubscribe.ts";
+
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SUPABASE_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const BREVO_API = "https://api.brevo.com/v3";
@@ -64,15 +66,26 @@ async function logSent(client_id: string, email_key: string, success: boolean) {
   });
 }
 
-async function sendBrevoEmail(to: { email: string; name: string }, subject: string, html: string): Promise<boolean> {
+// Opted-out emails, loaded once per run in the handler. Every sequence in this
+// function is marketing, so every client-facing send goes through sendMarketing.
+let UNSUBSCRIBED = new Set<string>();
+
+async function sendBrevoEmail(to: { email: string; name: string }, subject: string, html: string, extraHeaders?: Record<string, string>): Promise<boolean> {
   try {
     const res = await fetch(`${BREVO_API}/smtp/email`, {
       method: "POST",
       headers: { "api-key": BREVO_KEY, "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({ sender: SENDER, to: [to], subject, htmlContent: html }),
+      body: JSON.stringify({ sender: SENDER, to: [to], subject, htmlContent: html, ...(extraHeaders ? { headers: extraHeaders } : {}) }),
     });
     return res.ok;
   } catch { return false; }
+}
+
+/** Marketing send: skipped if opted out (returns "skipped"), else adds footer + List-Unsubscribe. */
+async function sendMarketing(to: { email: string; name: string }, subject: string, html: string): Promise<boolean | "skipped"> {
+  if (UNSUBSCRIBED.has(normEmail(to.email))) return "skipped";
+  const u = await unsubscribeParts(to.email);
+  return await sendBrevoEmail(to, subject, html + u.footer, u.headers);
 }
 
 // ── DB-backed templates ─────────────────────────────────────────
@@ -356,7 +369,8 @@ async function processBuyerSequence(autoMap: Map<string, AutoRow>): Promise<{ se
 
     const t = resolveTemplate(autoMap, dbKey, c.name || "клиент", fallback);
     if (!t) continue;
-    const ok = await sendBrevoEmail({ email: c.email, name: c.name || "клиент" }, t.subject, t.html);
+    const ok = await sendMarketing({ email: c.email, name: c.name || "клиент" }, t.subject, t.html);
+    if (ok === "skipped") continue;
     await logSent(p.client_id, sendKey, ok);
     if (ok) stats.sent++; else stats.failed++;
   }
@@ -418,7 +432,8 @@ async function processFreeUserNurture(autoMap: Map<string, AutoRow>): Promise<{ 
 
     const t = resolveTemplate(autoMap, dbKey, c.name || "клиент", fallback);
     if (!t) continue;
-    const ok = await sendBrevoEmail({ email: c.email, name: c.name || "клиент" }, t.subject, t.html);
+    const ok = await sendMarketing({ email: c.email, name: c.name || "клиент" }, t.subject, t.html);
+    if (ok === "skipped") continue;
     await logSent(c.id, sendKey, ok);
     if (ok) stats.sent++; else stats.failed++;
   }
@@ -455,7 +470,8 @@ async function processInactiveReengagement(autoMap: Map<string, AutoRow>): Promi
     if (await alreadySent(c.id, key)) continue;
     const t = resolveTemplate(autoMap, "inactive_14d", c.name || "клиент", tmpl_inactive_14d);
     if (!t) continue;
-    const ok = await sendBrevoEmail({ email: c.email, name: c.name || "клиент" }, t.subject, t.html);
+    const ok = await sendMarketing({ email: c.email, name: c.name || "клиент" }, t.subject, t.html);
+    if (ok === "skipped") continue;
     await logSent(c.id, key, ok);
     if (ok) stats.sent++; else stats.failed++;
   }
@@ -466,6 +482,8 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS_HEADERS });
   try {
     const autoMap = await loadAutomations();
+    // Fail closed: if the opt-out list can't be read, this throws and nothing is sent.
+    UNSUBSCRIBED = await loadUnsubscribed();
     const buyer = await processBuyerSequence(autoMap);
     const free = await processFreeUserNurture(autoMap);
     const inactive = await processInactiveReengagement(autoMap);
