@@ -6,6 +6,15 @@ import {
 import { C } from '../theme'
 import { fmtTime } from '../lib/bookingUtils'
 import { cleanGuestInfo } from '../lib/guestBooking'
+import { hasStaffToken, STAFF_RELOGIN_MSG } from '../lib/staffApi'
+
+function ReloginNote() {
+  return (
+    <Typography sx={{ fontSize: '13px', color: C.orange || '#FFB87A', p: 1.5, borderRadius: '10px', border: `1px solid ${C.border}` }}>
+      {STAFF_RELOGIN_MSG}
+    </Typography>
+  )
+}
 
 const inputSx = {
   '& .MuiInputBase-input':              { color: C.text },
@@ -16,6 +25,7 @@ const inputSx = {
 // Name / phone / notes for a free trial.
 export function GuestFields({ value, onChange }) {
   const set = (k) => (e) => onChange({ ...value, [k]: e.target.value })
+  if (!hasStaffToken()) return <ReloginNote />
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
@@ -67,7 +77,9 @@ export default function GuestInfoDialog({ open, onClose, booking, slot, onSave }
             {slot.slot_date} · {fmtTime(slot.start_time)}{slot.coach_name ? ` · ${slot.coach_name}` : ''}
           </Typography>
         )}
-        {editing ? (
+        {!hasStaffToken() ? (
+          <ReloginNote />
+        ) : editing ? (
           <GuestFields value={draft} onChange={setDraft} />
         ) : (
           <>
@@ -84,7 +96,10 @@ export default function GuestInfoDialog({ open, onClose, booking, slot, onSave }
         {err && <Typography sx={{ fontSize: '12px', color: '#F87171', mt: 1 }}>{err}</Typography>}
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 2 }}>
-        {editing ? (
+        {!hasStaffToken() ? (
+          <Button variant="contained" onClick={onClose}
+            sx={{ background: C.primary, color: '#0f1c11', fontWeight: 700 }}>Затвори</Button>
+        ) : editing ? (
           <>
             <Button onClick={() => (booking?.guest_info ? setEditing(false) : onClose())} sx={{ color: C.muted }}>Отказ</Button>
             <Button variant="contained" onClick={save} disabled={saving}

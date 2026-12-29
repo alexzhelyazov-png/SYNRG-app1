@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { DB } from '../lib/db'
+import { setStaffToken } from '../lib/staffApi'
 
 // ── Pending meal localStorage rescue (survives PWA kill on iOS) ──
 const PENDING_MEALS_KEY = 'synrg_pending_v2'
@@ -667,6 +668,7 @@ export function AppProvider({ children }) {
     }
 
     const c = result.client
+    setStaffToken(result.staff_token || null)
     if (c.is_coach) {
       const a = { isLoggedIn: true, role: 'coach', name: c.name, id: c.id }
       setAuth(a)
@@ -843,6 +845,7 @@ export function AppProvider({ children }) {
   function logout() {
     localStorage.removeItem('synrg_auth')
     localStorage.removeItem('synrg_selidx')
+    setStaffToken(null)
     setAuth({ isLoggedIn: false, role: null, name: '', id: null })
     setView('dashboard')
     setCurrentWorkout([])

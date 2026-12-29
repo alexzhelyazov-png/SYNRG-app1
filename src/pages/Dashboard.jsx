@@ -26,6 +26,8 @@ import { WORKOUT_CATEGORIES } from '../lib/constants'
 import { isFullAdmin } from '../lib/bookingUtils'
 import { isGuestBooking, bookingLabel } from '../lib/guestBooking'
 import GuestInfoDialog from '../components/GuestInfoDialog'
+import ClientCoachCard from '../components/ClientCoachCard'
+import ExerciseTests from '../components/ExerciseTests'
 import { C, EASE } from '../theme'
 import PushToggle from '../components/PushToggle'
 import ViberInvitePopup from '../components/ViberInvitePopup'
@@ -833,6 +835,8 @@ export function ClientDetail() {
         )}
       </Box>
 
+      <ClientCoachCard clientId={client.id} />
+
       {/* ── 2 Tabs ── */}
       <Tabs
         value={tab}
@@ -1289,6 +1293,8 @@ export function ClientDetail() {
 
         return (
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5, animation: `fadeInUp 0.22s ${EASE.decelerate} both` }}>
+
+            <ExerciseTests clientId={client.id} coachName={auth?.name} />
 
             {/* ── 1. Оставащи сесии ── */}
             <Paper sx={{ p: 2.5, border: `1px solid ${C.border}`, borderRadius: '16px' }}>

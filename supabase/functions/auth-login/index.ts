@@ -8,6 +8,7 @@
  *  - Account lockout per username (5 fails/5 min → 15 min block)
  */
 
+import { issueStaffToken } from "../_shared/staffToken.ts";
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SUPABASE_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const TURNSTILE_SECRET = Deno.env.get("TURNSTILE_SECRET_KEY") || "";
@@ -239,8 +240,10 @@ Deno.serve(async (req: Request) => {
     }
 
     await logAttempt(ip, name, "login", true);
+    // Coaches get a signed token for staff-only data (health notes) via staff-data.
+    const staff_token = client.is_coach ? await issueStaffToken(client.id, client.name) : undefined;
     return new Response(
-      JSON.stringify({ ok: true, client }),
+      JSON.stringify({ ok: true, client, ...(staff_token ? { staff_token } : {}) }),
       { status: 200, headers: { ...cors, "Content-Type": "application/json" } }
     );
   } catch (err) {

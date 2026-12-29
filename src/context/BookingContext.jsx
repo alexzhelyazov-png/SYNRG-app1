@@ -1,5 +1,26 @@
 import { createContext, useContext, useState, useCallback } from 'react'
 import { DB } from '../lib/db'
+import { staffCall, hasStaffToken, StaffAuthError, STAFF_RELOGIN_MSG } from '../lib/staffApi'
+import { isGuestClientName } from '../lib/guestBooking'
+
+// Trial ("Нов клиент") details are staff-only: fetched through staff-data and
+// attached to the booking objects as guest_info. Clients have no token, so
+// for them this is a no-op.
+async function attachGuestInfo(bySlot) {
+  if (!hasStaffToken()) return
+  const ids = Object.values(bySlot).flat().filter(b => isGuestClientName(b?.client_name)).map(b => b.id)
+  if (!ids.length) return
+  try {
+    const { guests } = await staffCall('guest.list', { booking_ids: ids })
+    const map = new Map((guests || []).map(g => [g.booking_id, g]))
+    for (const list of Object.values(bySlot)) {
+      for (const b of list || []) {
+        const g = map.get(b.id)
+        if (g) b.guest_info = { name: g.name, phone: g.phone, notes: g.notes }
+      }
+    }
+  } catch (e) { console.warn('[guest.list]', e) }
+}
 import { isoToday, isoDatePlusDays, PLAN_CONFIGS } from '../lib/bookingUtils'
 import { ADMIN_MANAGEABLE_MODULES, FREE_MODULES } from '../lib/modules'
 import { useApp } from './AppContext'
@@ -39,6 +60,7 @@ export function BookingProvider({ children }) {
     for (const id of slotIds) {
       result[id] = await DB.getSlotBookings(id)
     }
+    await attachGuestInfo(result)
     setSlotBookings(prev => ({ ...prev, ...result }))
     return result
   }, [])
@@ -50,6 +72,7 @@ export function BookingProvider({ children }) {
   const loadSlotBookingsBatch = useCallback(async (slotIds) => {
     if (!slotIds || !slotIds.length) return {}
     const result = await DB.getSlotBookingsForSlots(slotIds)
+    await attachGuestInfo(result)
     setSlotBookings(prev => ({ ...prev, ...result }))
     return result
   }, [])
@@ -455,7 +478,10 @@ export function BookingProvider({ children }) {
       if (result?.error) return { error: result.error }
       if (guestInfo) {
         const rows = await DB.selectAll('slot_bookings', `&slot_id=eq.${slotId}&client_id=eq.${clientId}&status=eq.active&limit=1`)
-        if (rows?.[0]?.id) await DB.update('slot_bookings', rows[0].id, { guest_info: guestInfo })
+        if (rows?.[0]?.id) {
+          try { await staffCall('guest.save', { booking_id: rows[0].id, ...guestInfo }) }
+          catch (e) { console.warn('[guest.save]', e) }
+        }
       }
       await loadSlots()
       await loadSlotBookings([slotId])
@@ -471,10 +497,10 @@ export function BookingProvider({ children }) {
   // ── Trial ("Нов клиент") details on an existing booking ────
   const updateGuestInfo = useCallback(async (booking, guestInfo) => {
     try {
-      await DB.update('slot_bookings', booking.id, { guest_info: guestInfo })
+      await staffCall('guest.save', { booking_id: booking.id, ...(guestInfo || {}) })
       await loadSlotBookings([booking.slot_id])
       return { ok: true }
-    } catch (e) { return { error: e.message } }
+    } catch (e) { return { error: e instanceof StaffAuthError ? STAFF_RELOGIN_MSG : e.message } }
   }, [loadSlotBookings])
 
   // ── Admin: manually remove client from slot ───────────────

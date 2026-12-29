@@ -20,6 +20,7 @@ import { C }              from '../theme'
 import { isAdmin, isFullAdmin, fmtTime, occupancyStr, isoToday, isPlanActive } from '../lib/bookingUtils'
 import { isGuestClientName, isGuestBooking, bookingLabel, cleanGuestInfo } from '../lib/guestBooking'
 import GuestInfoDialog, { GuestFields } from '../components/GuestInfoDialog'
+import { hasStaffToken } from '../lib/staffApi'
 
 // ── Constants ──────────────────────────────────────────────────
 const HOURS       = [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
@@ -351,9 +352,9 @@ function AddClientDialog({ open, onClose, onAdd, slot, realClients: allClients, 
 
   async function handleAdd() {
     if (!selId) return
-    if (isGuest && !String(guest.name || '').trim()) { setErr('Въведи името на новия клиент'); return }
+    if (isGuest && hasStaffToken() && !String(guest.name || '').trim()) { setErr('Въведи името на новия клиент'); return }
     setLoading(true); setErr('')
-    const res = await onAdd(slot.id, selId, selClient.name, useCredit, overrideUnpaid, isGuest ? cleanGuestInfo(guest) : null)
+    const res = await onAdd(slot.id, selId, selClient.name, useCredit, overrideUnpaid, isGuest && hasStaffToken() ? cleanGuestInfo(guest) : null)
     setLoading(false)
     if (res?.error) { setErr(res.error); return }
     onClose(); setSelId(''); setUseCredit(true); setOverrideUnpaid(false); setGuest({})
