@@ -1673,7 +1673,11 @@ function ClientsTab({ t }) {
   // so it only counts as studio when the client is NOT an online client.
   const hasPlanRow      = c => allPlans.some(p => p.client_id === c.id)
   const hasStudioModule = c => { const m = c.modules || []; return m.includes('studio_access') || m.includes('booking_access') }
-  const isOnlineClient  = c => c.account_type === 'online' || (c.modules || []).includes('program_access') || (c.modules || []).includes('synrg_method')
+  // program_access alone is NOT an online signal: the old "Добави план" button
+  // wrote it (with studio_access) before the plan was saved, so a closed dialog
+  // left the client in no list at all. Online buyers get synrg_method; online
+  // test grants get account_type='online'.
+  const isOnlineClient  = c => c.account_type === 'online' || (c.modules || []).includes('synrg_method')
   const isStudioClient  = c => hasPlanRow(c) || (hasStudioModule(c) && !isOnlineClient(c))
 
   const [showArchived, setShowArchived] = useState(false)
@@ -2791,10 +2795,10 @@ function DashboardTab({ t, lang, goTo }) {
   }
 
   async function handleAddPlan(client) {
-    // Assign studio modules first, then open plan dialog
-    const studioModules = ['studio_access', 'booking_access', 'weight_tracking', 'nutrition_tracking', 'training_plan_access', 'program_access']
-    await updateClientModules(client.id, studioModules)
-    setPlanDlg({ client: { ...client, modules: studioModules }, plan: null })
+    // Only open the dialog. Studio modules are granted by activatePlan when the
+    // plan is actually saved — writing them here first stranded the client
+    // (no plan, not a new registration) whenever the dialog was closed.
+    setPlanDlg({ client, plan: null })
   }
   async function handleActivate(clientId, planType, from, startCredits, validTo) {
     const res = await activatePlan(clientId, planType, from, startCredits, validTo)
