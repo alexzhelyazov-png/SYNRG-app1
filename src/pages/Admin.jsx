@@ -48,6 +48,7 @@ import {
   daysUntilExpiry, effectiveValidTo, isFullAdmin,
   PLAN_CONFIGS, LEGACY_PLAN_TYPES, NEW_PLAN_TYPES, DEFAULT_PRICES,
 } from '../lib/bookingUtils'
+import { bookingLabel } from '../lib/guestBooking'
 import { parseDate } from '../lib/utils'
 
 const WEEKDAY_KEYS = [1, 2, 3, 4, 5, 6, 0] // Mon–Sun display order
@@ -1065,7 +1066,7 @@ function AdminScheduleTab({ t, lang }) {
                               fontSize: '10px', fontWeight: 800, color: C.text }}>
                               {b.client_name.charAt(0).toUpperCase()}
                             </Box>
-                            <Typography sx={{ fontSize: '13px', color: C.text }}>{b.client_name}</Typography>
+                            <Typography sx={{ fontSize: '13px', color: C.text }}>{bookingLabel(b)}</Typography>
                           </Box>
                           <Tooltip title={t('removeFromSlot')} arrow>
                             <IconButton size="small"

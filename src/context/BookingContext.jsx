@@ -441,7 +441,9 @@ export function BookingProvider({ children }) {
   }, [allPlans, loadAllPlans, updateClientModules])
 
   // ── Admin: manually add client to slot ────────────────────
-  const adminAddToSlot = useCallback(async (slotId, clientId, clientName, useCredit = false, overrideUnpaid = false) => {
+  // guestInfo: only for the "Нов клиент" placeholder — the real person's
+  // name/phone/notes from the phone call, stored on the booking for the coach.
+  const adminAddToSlot = useCallback(async (slotId, clientId, clientName, useCredit = false, overrideUnpaid = false, guestInfo = null) => {
     try {
       const result = await DB.callRpc('admin_book_slot', {
         p_slot_id:          slotId,
@@ -451,15 +453,29 @@ export function BookingProvider({ children }) {
         p_override_unpaid:  overrideUnpaid,
       })
       if (result?.error) return { error: result.error }
+      if (guestInfo) {
+        const rows = await DB.selectAll('slot_bookings', `&slot_id=eq.${slotId}&client_id=eq.${clientId}&status=eq.active&limit=1`)
+        if (rows?.[0]?.id) await DB.update('slot_bookings', rows[0].id, { guest_info: guestInfo })
+      }
       await loadSlots()
       await loadSlotBookings([slotId])
       const slot = slots.find(s => s.id === slotId)
       const adminTimeInfo = slot ? `${slot.slot_date} ${slot.start_time?.slice(0, 5)}` : ''
-      DB.insertNotification(auth.name, clientName, 'booking', `${clientName} е записан за час: ${adminTimeInfo}`, slot?.coach_name || null)
+      const who = guestInfo?.name ? `${clientName} (${guestInfo.name})` : clientName
+      DB.insertNotification(auth.name, clientName, 'booking', `${who} е записан за час: ${adminTimeInfo}`, slot?.coach_name || null)
       DB.notifyBookingChange('booking', clientName, slot?.slot_date || '', slot?.start_time?.slice(0, 5) || '')
       return { ok: true }
     } catch (e) { return { error: e.message } }
   }, [auth, loadSlots, loadSlotBookings, slots])
+
+  // ── Trial ("Нов клиент") details on an existing booking ────
+  const updateGuestInfo = useCallback(async (booking, guestInfo) => {
+    try {
+      await DB.update('slot_bookings', booking.id, { guest_info: guestInfo })
+      await loadSlotBookings([booking.slot_id])
+      return { ok: true }
+    } catch (e) { return { error: e.message } }
+  }, [loadSlotBookings])
 
   // ── Admin: manually remove client from slot ───────────────
   const adminRemoveFromSlot = useCallback(async (slotId, clientId, returnCredit = true) => {
@@ -495,7 +511,7 @@ export function BookingProvider({ children }) {
       // Admin plan actions
       activatePlan, extendPlan, adjustCredits, deactivatePlan, refundPlan,
       // Admin booking management
-      adminAddToSlot, adminRemoveFromSlot,
+      adminAddToSlot, adminRemoveFromSlot, updateGuestInfo,
     }}>
       {children}
     </BookingCtx.Provider>

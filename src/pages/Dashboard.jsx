@@ -24,6 +24,8 @@ import { useApp } from '../context/AppContext'
 import { useBooking } from '../context/BookingContext'
 import { WORKOUT_CATEGORIES } from '../lib/constants'
 import { isFullAdmin } from '../lib/bookingUtils'
+import { isGuestBooking, bookingLabel } from '../lib/guestBooking'
+import GuestInfoDialog from '../components/GuestInfoDialog'
 import { C, EASE } from '../theme'
 import PushToggle from '../components/PushToggle'
 import ViberInvitePopup from '../components/ViberInvitePopup'
@@ -235,9 +237,10 @@ function DashboardCoach() {
     saveWorkoutDraft, restoreWorkoutDraft, setWorkoutDate,
     setActiveSlotClients, setActiveSessionDate,
   } = useApp()
-  const { slots, slotBookings, loadSlots, loadSlotBookingsBatch } = useBooking()
+  const { slots, slotBookings, loadSlots, loadSlotBookingsBatch, updateGuestInfo } = useBooking()
 
   const [subTab, setSubTab] = useState('today') // 'today' | 'next'
+  const [guestView, setGuestView] = useState(null) // { booking, slot } — free trial details
   const [loaded, setLoaded] = useState(false)
 
   useEffect(() => {
@@ -275,6 +278,8 @@ function DashboardCoach() {
     : []
 
   const openSessionClient = (slot, booking, slotRoster) => {
+    // Free trial ("Нов клиент"): show the details from the phone call.
+    if (isGuestBooking(booking)) { setGuestView({ booking, slot }); return }
     const ri = realClients.findIndex(c => c.id === booking.client_id)
     if (ri < 0) return
     if (client?.id) saveWorkoutDraft(client.id)
@@ -294,7 +299,8 @@ function DashboardCoach() {
       <Box sx={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
         {slotList.map(s => {
           const bookings = slotBookings[s.id] || []
-          const roster = bookings.map(b => ({ id: b.client_id, name: b.client_name }))
+          // Trial guests share one placeholder account — keep them out of quick-switch.
+          const roster = bookings.filter(b => !isGuestBooking(b)).map(b => ({ id: b.client_id, name: b.client_name }))
           return (
             <Box key={s.id} sx={{
               py: 1, px: 1.25, borderRadius: '12px',
@@ -317,7 +323,7 @@ function DashboardCoach() {
                       borderRadius: '8px', cursor: 'pointer',
                       '&:hover': { background: 'rgba(255,255,255,0.06)' },
                     }}>
-                      <Typography sx={{ fontSize: '13px', color: C.text, fontWeight: 600 }}>{b.client_name}</Typography>
+                      <Typography sx={{ fontSize: '13px', color: C.text, fontWeight: 600 }}>{bookingLabel(b)}</Typography>
                     </Box>
                   ))}
                 </Box>
@@ -371,6 +377,13 @@ function DashboardCoach() {
           )
           : <Typography sx={{ fontSize: '13px', color: C.muted, textAlign: 'center', py: 2 }}>{t('noUpcomingShift') || 'Няма предстояща смяна с резервации.'}</Typography>
       )}
+      <GuestInfoDialog
+        open={!!guestView}
+        onClose={() => setGuestView(null)}
+        booking={guestView ? ((slotBookings[guestView.slot.id] || []).find(b => b.id === guestView.booking.id) || guestView.booking) : null}
+        slot={guestView?.slot}
+        onSave={updateGuestInfo}
+      />
     </Paper>
   )
 }

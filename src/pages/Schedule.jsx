@@ -18,6 +18,8 @@ import { useApp }         from '../context/AppContext'
 import { useBooking }     from '../context/BookingContext'
 import { C }              from '../theme'
 import { isAdmin, isFullAdmin, fmtTime, occupancyStr, isoToday, isPlanActive } from '../lib/bookingUtils'
+import { isGuestClientName, isGuestBooking, bookingLabel, cleanGuestInfo } from '../lib/guestBooking'
+import GuestInfoDialog, { GuestFields } from '../components/GuestInfoDialog'
 
 // ── Constants ──────────────────────────────────────────────────
 const HOURS       = [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
@@ -241,7 +243,7 @@ function CellAddDialog({ open, onClose, onSave, coaches, date, hour, t }) {
 }
 
 // ── Edit Slot Dialog ───────────────────────────────────────────
-function EditSlotDialog({ open, onClose, onSave, slot, coaches, bookings = [], onRemoveClient, t }) {
+function EditSlotDialog({ open, onClose, onSave, slot, coaches, bookings = [], onRemoveClient, onOpenGuest, t }) {
   const [capacity,  setCapacity]  = useState(slot?.capacity || 3)
   const [coachName, setCoachName] = useState(slot?.coach_name || '')
   const [notes,     setNotes]     = useState(slot?.notes || '')
@@ -296,7 +298,13 @@ function EditSlotDialog({ open, onClose, onSave, slot, coaches, bookings = [], o
             {bookings.map(b => (
               <Box key={b.id} sx={{ display: 'flex', alignItems: 'center', gap: 1, py: 0.5,
                 borderBottom: `1px solid rgba(255,255,255,0.04)`, '&:last-child': { borderBottom: 'none' } }}>
-                <Typography sx={{ fontSize: '13px', fontWeight: 600, color: C.text, flex: 1 }}>{b.client_name}</Typography>
+                <Typography sx={{ fontSize: '13px', fontWeight: 600, color: C.text, flex: 1 }}>{bookingLabel(b)}</Typography>
+                {isGuestBooking(b) && onOpenGuest && (
+                  <Button size="small" onClick={() => onOpenGuest(b, slot)}
+                    sx={{ minWidth: 'auto', fontSize: '11px', color: C.purple, fontWeight: 700, px: 1 }}>
+                    Детайли
+                  </Button>
+                )}
                 <Button size="small" onClick={() => onRemoveClient(slot.id, b.client_id, b.client_name)}
                   sx={{ minWidth: 'auto', fontSize: '11px', color: '#F87171', fontWeight: 700, px: 1,
                     '&:hover': { background: 'rgba(248,113,113,0.1)' } }}>
@@ -329,15 +337,26 @@ function AddClientDialog({ open, onClose, onAdd, slot, realClients: allClients, 
   const [overrideUnpaid, setOverrideUnpaid] = useState(false)
   const [loading,       setLoading]       = useState(false)
   const [err,           setErr]           = useState('')
+  const [guest,         setGuest]         = useState({})
+
+  const selClient = realClients.find(c => c.id === selId)
+  const isGuest = isGuestClientName(selClient?.name)
+
+  function pickClient(id) {
+    setSelId(id)
+    // The free trial uses no credit.
+    const c = realClients.find(x => x.id === id)
+    if (isGuestClientName(c?.name)) setUseCredit(false)
+  }
 
   async function handleAdd() {
     if (!selId) return
+    if (isGuest && !String(guest.name || '').trim()) { setErr('Въведи името на новия клиент'); return }
     setLoading(true); setErr('')
-    const client = realClients.find(c => c.id === selId)
-    const res = await onAdd(slot.id, selId, client.name, useCredit, overrideUnpaid)
+    const res = await onAdd(slot.id, selId, selClient.name, useCredit, overrideUnpaid, isGuest ? cleanGuestInfo(guest) : null)
     setLoading(false)
     if (res?.error) { setErr(res.error); return }
-    onClose(); setSelId(''); setUseCredit(true); setOverrideUnpaid(false)
+    onClose(); setSelId(''); setUseCredit(true); setOverrideUnpaid(false); setGuest({})
   }
 
   return (
@@ -352,11 +371,19 @@ function AddClientDialog({ open, onClose, onAdd, slot, realClients: allClients, 
         )}
         <FormControl fullWidth size="small" sx={{ mb: 2 }}>
           <InputLabel sx={{ color: C.muted }}>{t('selectClientLbl')}</InputLabel>
-          <Select value={selId} onChange={e => setSelId(e.target.value)} label={t('selectClientLbl')}
+          <Select value={selId} onChange={e => pickClient(e.target.value)} label={t('selectClientLbl')}
             sx={{ color: C.text, '.MuiOutlinedInput-notchedOutline': { borderColor: C.border } }}>
             {realClients.map(c => <MenuItem key={c.id} value={c.id}>{c.name}</MenuItem>)}
           </Select>
         </FormControl>
+        {isGuest && (
+          <Box sx={{ mb: 2, p: 1.5, borderRadius: '12px', border: `1px solid ${C.border}`, background: 'rgba(255,255,255,0.03)' }}>
+            <Typography sx={{ fontSize: '12px', fontWeight: 700, color: C.muted, mb: 1.5 }}>
+              Пробна тренировка: кой идва? Треньорът ще го види в графика.
+            </Typography>
+            <GuestFields value={guest} onChange={setGuest} />
+          </Box>
+        )}
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
           <input type="checkbox" id="useCredit" checked={useCredit} onChange={e => setUseCredit(e.target.checked)} />
           <label htmlFor="useCredit" style={{ fontSize: '13px', color: C.muted, cursor: 'pointer' }}>
@@ -393,7 +420,7 @@ function hexRgba(hex, a) {
 }
 
 // ── Slot Card inside a calendar cell — horizontal pill row ────
-function SlotCell({ slot, adminMode, onEdit, onDelete, onAddClient, onRemoveClient, bookings = [] }) {
+function SlotCell({ slot, adminMode, onEdit, onDelete, onAddClient, onRemoveClient, onOpenGuest, bookings = [] }) {
   const [hover,        setHover]        = useState(false)
   const [confirmDel,   setConfirmDel]   = useState(false)
   const { auth, realClients, setSelIdx, setCoachClientMode, setActiveSlotClients, setActiveSessionDate } = useApp()
@@ -405,6 +432,8 @@ function SlotCell({ slot, adminMode, onEdit, onDelete, onAddClient, onRemoveClie
 
   function openClient(booking) {
     if (auth.role === 'client') return
+    // Free trial: show who is coming instead of the shared placeholder profile.
+    if (isGuestBooking(booking)) { onOpenGuest?.(booking, slot); return }
     const idx = realClients.findIndex(c => c.id === booking.client_id)
     if (idx >= 0) {
       setSelIdx(idx)
@@ -428,7 +457,12 @@ function SlotCell({ slot, adminMode, onEdit, onDelete, onAddClient, onRemoveClie
       <Box sx={{ display: 'flex', flexDirection: 'column', gap: '1px' }}>
         {cells.map((booking, i) => (
           booking ? (
-            <Box key={i} onClick={adminMode ? undefined : () => openClient(booking)} sx={{
+            <Box key={i} onClick={
+              // Trial guest: tapping the pill opens who is coming, for admins too.
+              isGuestBooking(booking)
+                ? (e) => { e.stopPropagation(); onOpenGuest?.(booking, slot) }
+                : (adminMode ? undefined : () => openClient(booking))
+            } sx={{
               borderRadius: '4px',
               px: '3px', py: '1px',
               background: hexRgba(base, 0.30),
@@ -443,7 +477,7 @@ function SlotCell({ slot, adminMode, onEdit, onDelete, onAddClient, onRemoveClie
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
               }}>
-                {booking.client_name}
+                {bookingLabel(booking)}
               </Typography>
             </Box>
           ) : (
@@ -519,7 +553,7 @@ export default function Schedule() {
     loadSlots, loadSlotBookings,
     createSlot, createShiftSlots,
     updateSlot, deleteSlot,
-    adminAddToSlot, adminRemoveFromSlot,
+    adminAddToSlot, adminRemoveFromSlot, updateGuestInfo,
     allPlans, loadAllPlans,
   } = useBooking()
 
@@ -546,6 +580,7 @@ export default function Schedule() {
   const [showEditDlg,  setShowEditDlg]  = useState(false)
   const [showAddDlg,   setShowAddDlg]   = useState(false)
   const [showShiftDlg, setShowShiftDlg] = useState(false)
+  const [guestView,    setGuestView]    = useState(null) // { booking, slot } for a "Нов клиент" trial
   const [cellTarget,   setCellTarget]   = useState(null) // { date, hour }
   const [showCellDlg,  setShowCellDlg]  = useState(false)
 
@@ -622,9 +657,9 @@ export default function Schedule() {
     await refreshView()
   }
 
-  async function handleAddClient(slotId, clientId, clientName, useCredit, overrideUnpaid) {
-    const res = await adminAddToSlot(slotId, clientId, clientName, useCredit, overrideUnpaid)
-    if (!res?.error) showSnackbar(`${clientName} добавен в часа`)
+  async function handleAddClient(slotId, clientId, clientName, useCredit, overrideUnpaid, guestInfo) {
+    const res = await adminAddToSlot(slotId, clientId, clientName, useCredit, overrideUnpaid, guestInfo)
+    if (!res?.error) showSnackbar(`${guestInfo?.name || clientName} добавен в часа`)
     return res
   }
 
@@ -768,6 +803,7 @@ export default function Schedule() {
                         onDelete={handleDeleteSlot}
                         onAddClient={s => { setAddTarget(s); setShowAddDlg(true) }}
                         onRemoveClient={handleRemoveClient}
+                        onOpenGuest={(booking, slot) => setGuestView({ booking, slot })}
                       />
                     ))}
                     {/* "+" hint for empty admin cells — always visible */}
@@ -819,6 +855,7 @@ export default function Schedule() {
           coaches={coaches}
           bookings={editTarget ? (slotBookings[editTarget.id] || []) : []}
           onRemoveClient={handleRemoveClient}
+          onOpenGuest={(booking, slot) => setGuestView({ booking, slot })}
           t={t}
         />
       )}
@@ -833,6 +870,15 @@ export default function Schedule() {
           t={t}
         />
       )}
+
+      <GuestInfoDialog
+        open={!!guestView}
+        onClose={() => setGuestView(null)}
+        // Re-read from state so an edit shows immediately.
+        booking={guestView ? ((slotBookings[guestView.slot.id] || []).find(b => b.id === guestView.booking.id) || guestView.booking) : null}
+        slot={guestView?.slot}
+        onSave={updateGuestInfo}
+      />
     </Box>
   )
 }
