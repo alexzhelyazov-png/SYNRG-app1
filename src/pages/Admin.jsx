@@ -1356,7 +1356,7 @@ function PlansTab({ t }) {
   }
 
   const filtered = realClients.filter(c =>
-    !c.is_archived && (!search || c.name.toLowerCase().includes(search.toLowerCase()))
+    !c.is_archived && (!search || (c.name || '').toLowerCase().includes(search.trim().toLowerCase()) || (c.email || '').toLowerCase().includes(search.trim().toLowerCase()))
   )
 
   return (
@@ -1662,7 +1662,10 @@ function ClientsTab({ t }) {
     return plans.slice().sort((a, b) => (b.valid_from || '').localeCompare(a.valid_from || ''))[0]
   }
 
-  const searchMatch = (c) => !clientSearch || c.name.toLowerCase().includes(clientSearch.toLowerCase())
+  const searchMatch = (c) => {
+    const q = clientSearch.trim().toLowerCase()
+    return !q || (c.name || '').toLowerCase().includes(q) || (c.email || '').toLowerCase().includes(q)
+  }
 
   // Studio vs online vs freemium classification for the client groupings.
   // Authoritative studio signal = a client_plans row (past or present). The
