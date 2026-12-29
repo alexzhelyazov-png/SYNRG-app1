@@ -143,8 +143,11 @@ const SB = {
   async selectAll(table, extra = '') {
     return sbFetchPaginated(table, extra)
   },
+  // For column-restricted tables (clients.password_hash is not readable by
+  // anon), return=representation must name the columns, or PostgREST tries
+  // to return * and the whole write fails with "permission denied".
   async insert(table, row) {
-    const data = await sbFetch(sbUrl(table), {
+    const data = await sbFetch(sbUrl(table, SAFE_SELECTS[table] ? `?select=${SAFE_SELECTS[table]}` : ''), {
       method: 'POST',
       headers: sbHeaders({ 'Prefer': 'return=representation' }),
       body: JSON.stringify(row),
@@ -153,7 +156,8 @@ const SB = {
     return Array.isArray(data) ? data[0] : data
   },
   async update(table, id, patch) {
-    const data = await sbFetch(sbUrl(table, `?id=eq.${id}`), {
+    const sel = SAFE_SELECTS[table] ? `&select=${SAFE_SELECTS[table]}` : ''
+    const data = await sbFetch(sbUrl(table, `?id=eq.${id}${sel}`), {
       method: 'PATCH',
       headers: sbHeaders({ 'Prefer': 'return=representation' }),
       body: JSON.stringify(patch),
